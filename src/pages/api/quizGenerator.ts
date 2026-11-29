@@ -228,13 +228,14 @@ export default async function handler(
 ) {
   try {
     const { lat, lng, dist = 25 } = req.body;
+    const searchDist = Math.min(Number(dist), 50);
 
     //const { ebirdTool, imageTool, recordingTool } = await initMcp();
 
     const raw = await searchSpecies({
       lat: Number(lat),
       lng: Number(lng),
-      dist: Number(dist),
+      dist: searchDist,
     });
 
     const birds = normalizeMCP(raw);
