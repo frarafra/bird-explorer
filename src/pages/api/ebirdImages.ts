@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import axios from 'axios';
+import axios, { type AxiosInstance } from 'axios';
 import * as cheerio from 'cheerio';
 import { CookieJar } from 'tough-cookie';
 import { wrapper } from 'axios-cookiejar-support';
@@ -10,24 +10,27 @@ import { EBIRD_SPECIES_URL } from '../../components/SearchResults';
 
 const redis = getRedisClient();
 
-const cookieJar = new CookieJar();
+const EBIRD_ORIGIN = 'https://ebird.org';
+const EBIRD_PASS_CHALLENGE_URL = `${EBIRD_ORIGIN}/.within.website/x/cmd/anubis/api/pass-challenge`;
 
-const ebirdClient = wrapper(
-  axios.create({
-    jar: cookieJar,
-    withCredentials: true,
-    maxRedirects: 0,
-    validateStatus: () => true,
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) ' +
-        'AppleWebKit/537.36 (KHTML, like Gecko) ' +
-        'Chrome/153.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-    },
-  }),
-);
+const USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+const createEbirdClient = (): AxiosInstance => {
+  const jar = new CookieJar();
+
+  return wrapper(
+    axios.create({
+      jar,
+      timeout: 30000,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    }),
+  );
+};
 
 interface AnubisChallenge {
   rules: {
@@ -41,7 +44,7 @@ interface AnubisChallenge {
       'X-Real-Ip'?: string;
     };
     id: string;
-    method: string;
+    method?: string;
     randomData: string;
     policyRuleHash: string;
     difficulty: number;
@@ -72,21 +75,61 @@ function solveAnubisFast(randomData: string, difficulty: number) {
   }
 }
 
-async function solveAnubisChallenge(challenge: AnubisChallenge, redirectUrl: string) {
+async function fetchAnubisCssAssets(client: AxiosInstance, html: string) {
+  const urls = new Set<string>();
+
+  const add = (raw: string | undefined) => {
+    if (!raw) return;
+    try {
+      const abs = new URL(raw, EBIRD_ORIGIN).href;
+      if (abs.includes('/.within.website/')) urls.add(abs);
+    } catch {
+      // ignore malformed URLs
+    }
+  };
+
+  for (const m of html.matchAll(/<link[^>]*>/gi)) {
+    add(m[0].match(/href=["']([^"']+)["']/)?.[1]);
+  }
+
+  for (const m of html.matchAll(/@import\s+(?:url\()?["']?([^"')\s]+)["']?\)?/gi)) add(m[1]);
+  for (const m of html.matchAll(/url\(["']?([^"')]+)["']?\)/gi)) add(m[1]);
+  for (const m of html.matchAll(/["'](\/\.within\.website\/[^"'\s<>]+)["']/gi)) add(m[1]);
+
+  const forbidden = (u: string) =>
+    u.includes('/pass-challenge') || u.includes('/honeypot/');
+
+  for (const url of urls) {
+    if (forbidden(url)) continue;
+    try {
+      console.log(`Fetching Anubis asset: ${url}`);
+      await client.get(url, {
+        validateStatus: () => true,
+        headers: { Accept: 'text/css,*/*;q=0.1' },
+      });
+    } catch (error) {
+      console.warn(`Failed to fetch Anubis asset ${url}:`, error);
+    }
+  }
+}
+
+async function solveAnubisChallenge(
+  client: AxiosInstance,
+  challenge: AnubisChallenge,
+  redirectUrl: string,
+) {
   const { id, randomData, difficulty, method } = challenge.challenge;
-  if (method !== 'fast') throw new Error(`Unsupported Anubis challenge method: ${method}`);
+  if ((method ?? 'fast') !== 'fast') throw new Error(`Unsupported Anubis challenge method: ${method}`);
 
   console.log(`Solving Anubis challenge ${id}, difficulty=${difficulty}`);
 
   const startedAt = Date.now();
   const solved = solveAnubisFast(randomData, difficulty);
-  const elapsedTime = Date.now() - startedAt;
+  const elapsedTime = Math.max(Date.now() - startedAt, 1);
 
   console.log(`Anubis solved: nonce=${solved.nonce}, elapsedTime=${elapsedTime}ms`);
 
-  const challengeUrl = 'https://ebird.org/.within.website/x/cmd/anubis/api/pass-challenge';
-
-  const response = await ebirdClient.get(challengeUrl, {
+  const response = await client.get(EBIRD_PASS_CHALLENGE_URL, {
     params: {
       id,
       response: solved.response,
@@ -94,9 +137,8 @@ async function solveAnubisChallenge(challenge: AnubisChallenge, redirectUrl: str
       redir: redirectUrl,
       elapsedTime,
     },
+    validateStatus: () => true,
   });
-
-  console.log(`Anubis pass-challenge response: ${response.status}`);
 
   if (![200, 302, 303].includes(response.status)) {
     throw new Error(`Anubis challenge failed: HTTP ${response.status}`);
@@ -106,30 +148,39 @@ async function solveAnubisChallenge(challenge: AnubisChallenge, redirectUrl: str
 }
 
 const fetchEbirdSpeciesPage = async (initialUrl: string): Promise<string | null> => {
+  const maxRedirects = 10;
+  const maxChallengeAttempts = 3;
+
+  const client = createEbirdClient();
+
   let url = initialUrl;
   let redirectCount = 0;
-  const maxRedirects = 10;
   let challengeAttempts = 0;
-  const maxChallengeAttempts = 3;
 
   try {
     while (redirectCount < maxRedirects) {
-      const response = await ebirdClient.get(url);
+      const response = await client.get(url);
       console.log(`eBird GET ${url}: ${response.status}`);
 
-      if (response.status === 200) {
-        if (typeof response.data === 'string' && response.data.includes('id="anubis_challenge"')) {
-          const challenge = parseAnubisChallenge(response.data);
-          if (!challenge) throw new Error('Anubis challenge detected but could not be parsed');
-          if (challengeAttempts >= maxChallengeAttempts) throw new Error('Maximum Anubis challenge attempts exceeded');
+      const isChallenge =
+        typeof response.data === 'string' && response.data.includes('id="anubis_challenge"');
 
-          challengeAttempts++;
-          await solveAnubisChallenge(challenge, initialUrl);
-          url = initialUrl;
-          continue;
-        }
-
+      if (response.status === 200 && !isChallenge) {
         return response.data;
+      }
+
+      if (isChallenge) {
+        const challenge = parseAnubisChallenge(response.data);
+        if (!challenge) throw new Error('Anubis challenge detected but could not be parsed');
+        if (challengeAttempts >= maxChallengeAttempts) throw new Error('Maximum Anubis challenge attempts exceeded');
+
+        challengeAttempts++;
+
+        await fetchAnubisCssAssets(client, response.data);
+        await solveAnubisChallenge(client, challenge, initialUrl);
+
+        url = initialUrl;
+        continue;
       }
 
       if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -138,17 +189,6 @@ const fetchEbirdSpeciesPage = async (initialUrl: string): Promise<string | null>
 
         url = new URL(redirectUrl, url).href;
         redirectCount++;
-        continue;
-      }
-
-      if (typeof response.data === 'string' && response.data.includes('id="anubis_challenge"')) {
-        const challenge = parseAnubisChallenge(response.data);
-        if (!challenge) throw new Error('Anubis challenge detected but could not be parsed');
-        if (challengeAttempts >= maxChallengeAttempts) throw new Error('Maximum Anubis challenge attempts exceeded');
-
-        challengeAttempts++;
-        await solveAnubisChallenge(challenge, initialUrl);
-        url = initialUrl;
         continue;
       }
 
@@ -168,7 +208,7 @@ const fetchImageUrl = async (speciesCode: string): Promise<string | null> => {
   if (cachedImageUrl) return JSON.parse(cachedImageUrl);
 
   try {
-    const html = await fetchEbirdSpeciesPage(`${EBIRD_SPECIES_URL}${speciesCode}`);
+    const html = await fetchEbirdSpeciesPage(`${EBIRD_SPECIES_URL}${speciesCode}?utm_source=chatgpt.com`);
     if (!html) {
       console.warn(`No HTML returned for species code: ${speciesCode}`);
       return null;
