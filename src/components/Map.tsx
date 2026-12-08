@@ -647,6 +647,7 @@ const BirdsMap: React.FC<MapProps> = ({ extended, lat, lng, results, hoveredResu
                 <div className="flex gap-2">
                   <div className="relative flex-1">
                     <input
+                        autoFocus
                         value={locationQuery}
                         onChange={(e) => setLocationQuery(e.target.value)}
                       placeholder="Go to place"
