@@ -296,13 +296,13 @@ const BirdList: FC<BirdListProps> = ({ birds, taxonomies }) => {
                                 {Object.keys(keywordsByCategory).length > 0 && (
                                     <button
                                         onClick={() => setFiltersOpen(prev => !prev)}
-                                        className={`flex items-center justify-between gap-2 rounded px-4 py-2 text-sm text-black transition ${filtersOpen ? 'bg-slate-200' : 'bg-slate-100'} hover:bg-slate-200`}
+                                        className={`flex items-center justify-between gap-2 rounded px-4 py-2 text-sm text-black transition ${filtersOpen ? 'bg-slate-200' : 'bg-slate-100'} hover:bg-slate-200 dark:text-slate-100 ${filtersOpen ? 'dark:bg-slate-700' : 'dark:bg-slate-800'} dark:hover:bg-slate-700`}
                                     >
                                         <span className={filtersOpen ? 'font-semibold' : 'font-normal'}>
                                             Filters
                                         </span>
                                         <span
-                                            className={`inline-block text-slate-500 transition-transform duration-200 ${
+                                            className={`inline-block text-slate-500 transition-transform duration-200 dark:text-slate-300 ${
                                                 filtersOpen ? 'rotate-90' : ''
                                             }`}
                                         >
@@ -332,9 +332,9 @@ const BirdList: FC<BirdListProps> = ({ birds, taxonomies }) => {
                             </div>
 
                             {Object.keys(keywordsByCategory).length > 0 && filtersOpen && (
-                                <div className="mb-4 rounded border border-slate-200 bg-slate-50 p-3">
+                                <div className="mb-4 rounded border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900">
                                     {isLoadingKeywords ? (
-                                        <div className="text-sm text-slate-600">
+                                        <div className="text-sm text-slate-600 dark:text-slate-300">
                                             Loading filters...
                                         </div>
                                     ) : (
@@ -342,7 +342,7 @@ const BirdList: FC<BirdListProps> = ({ birds, taxonomies }) => {
                                             .sort(([a], [b]) => a.localeCompare(b))
                                             .map(([category, keywords]) => (
                                                 <div key={category} className="mb-3">
-                                                    <strong className="text-xs text-slate-600">
+                                                    <strong className="text-xs text-slate-600 dark:text-slate-300">
                                                         {category}
                                                     </strong>
                                                     <div className="mt-2 flex flex-wrap gap-2">
@@ -361,7 +361,7 @@ const BirdList: FC<BirdListProps> = ({ birds, taxonomies }) => {
                                                                         setSortMethod('name');
                                                                         setSortedBirds(orderedBirds);
                                                                     }}
-                                                                    className={`cursor-pointer rounded border px-2 py-1 text-xs ${isSelected ? 'border-sky-600 bg-sky-600 text-white' : 'border-sky-100 bg-sky-50 text-sky-700'}`}
+                                                                    className={`cursor-pointer rounded border px-2 py-1 text-xs ${isSelected ? 'border-sky-600 bg-sky-600 text-white' : 'border-sky-100 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200'}`}
                                                                 >
                                                                     {keyword}
                                                                 </span>
