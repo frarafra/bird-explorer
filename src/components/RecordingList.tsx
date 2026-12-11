@@ -2,7 +2,7 @@
 
 import React, { useContext, useEffect, useState } from "react";
 import Recordings from "./Recordings";
-import BirdTreeButton from "./BirdTreeButton";
+import BirdTree from "./BirdTree";
 import { BirdContext, Recording } from "../contexts/BirdContext";
 
 interface Props {
@@ -244,7 +244,7 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter, taxonomies, taxonomi
                 </select>
                 {hotspotSubnationalCodes.length > 0 && (
                     <span className="ml-2 inline-flex align-middle" style={{ marginBottom: 8 }}>
-                        <BirdTreeButton
+                        <BirdTree
                             observedBirds={birds}
                             taxonomies={taxonomies}
                             taxonomiesReady={taxonomiesReady}

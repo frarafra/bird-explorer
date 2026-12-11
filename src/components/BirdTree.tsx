@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-interface BirdTreeButtonProps {
+interface BirdTreeProps {
     observedBirds: Record<string, string>;
     taxonomies: Record<string, string>;
     taxonomiesReady: boolean;
@@ -154,7 +154,7 @@ const TreeBird: React.FC<{
     </g>
 );
 
-const BirdTreeButton: React.FC<BirdTreeButtonProps> = ({
+const BirdTree: React.FC<BirdTreeProps> = ({
     observedBirds,
     taxonomies,
     taxonomiesReady,
@@ -603,4 +603,4 @@ const BirdTreeButton: React.FC<BirdTreeButtonProps> = ({
     );
 };
 
-export default BirdTreeButton;
+export default BirdTree;
