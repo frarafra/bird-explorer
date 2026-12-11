@@ -6,12 +6,17 @@ import { BirdContext } from '../contexts/BirdContext';
 import RecordingList from '../components/RecordingList';
 
 const SongbookPage: React.FC = () => {
-    const { birds, mapCenter } = useContext(BirdContext);
+    const { birds, mapCenter, taxonomies, taxonomiesReady } = useContext(BirdContext);
 
     return (
         <MainLayout>
             <div style={{ maxWidth: 1000, margin: '0 auto' }}>
-                <RecordingList birds={birds} mapCenter={mapCenter} />
+                <RecordingList
+                    birds={birds}
+                    mapCenter={mapCenter}
+                    taxonomies={taxonomies}
+                    taxonomiesReady={taxonomiesReady}
+                />
             </div>
         </MainLayout>
     );

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { recordingAudioUrl } from "../utils/xeno";
 
 type Recording = { q?: string; type?: string };
@@ -13,9 +13,31 @@ interface RecordingGroup {
 interface Props {
     recordings: RecordingGroup[];
     loading?: boolean;
+    autoPlaySpecies?: string | null;
+    autoPlayRequest?: number;
+    onPlaybackStateChange?: (species: string, isPlaying: boolean) => void;
 }
 
-const Recordings: React.FC<Props> = ({ recordings, loading }) => {
+const Recordings: React.FC<Props> = ({
+    recordings,
+    loading,
+    autoPlaySpecies,
+    autoPlayRequest = 0,
+    onPlaybackStateChange,
+}) => {
+    const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+    const [autoplayMessage, setAutoplayMessage] = useState<string | null>(null);
+    const setActiveAudioRef = useCallback((audio: HTMLAudioElement | null) => {
+        if (activeAudioRef.current && activeAudioRef.current !== audio) {
+            activeAudioRef.current.pause();
+        }
+        activeAudioRef.current = audio;
+    }, []);
+
+    useEffect(() => {
+        setAutoplayMessage(null);
+    }, [autoPlayRequest, autoPlaySpecies]);
+
     return (
         <>
             {recordings.map(({ name, recordings }) => (
@@ -33,6 +55,8 @@ const Recordings: React.FC<Props> = ({ recordings, loading }) => {
                     ) : recordings.length > 0 ? (
                         recordings.map((rec) => {
                             const r = rec as Record<string, unknown>;
+                            const shouldAutoPlay =
+                                name === autoPlaySpecies && autoPlayRequest > 0;
 
                             const file =
                                 typeof r.file === "string"
@@ -61,7 +85,7 @@ const Recordings: React.FC<Props> = ({ recordings, loading }) => {
 
                             return (
                                 <div
-                                    key={String(r.id ?? JSON.stringify(r))}
+                                    key={`${String(r.id ?? JSON.stringify(r))}-${shouldAutoPlay ? autoPlayRequest : 0}`}
                                     style={{
                                         border: "1px solid #eee",
                                         padding: 8,
@@ -103,9 +127,22 @@ const Recordings: React.FC<Props> = ({ recordings, loading }) => {
 
                                     {src ? (
                                         <audio
+                                            ref={shouldAutoPlay ? setActiveAudioRef : undefined}
                                             controls
-                                            preload="none"
+                                            preload={shouldAutoPlay ? "auto" : "none"}
                                             src={src}
+                                            autoPlay={shouldAutoPlay}
+                                            onPlay={() => onPlaybackStateChange?.(name, true)}
+                                            onPause={() => onPlaybackStateChange?.(name, false)}
+                                            onEnded={() => onPlaybackStateChange?.(name, false)}
+                                            onCanPlay={(event) => {
+                                                if (!shouldAutoPlay) return;
+                                                void event.currentTarget.play().catch(() => {
+                                                    setAutoplayMessage(
+                                                        "Automatic playback could not start. Press Play to try again."
+                                                    );
+                                                });
+                                            }}
                                             style={{
                                                 width: "100%",
                                                 marginTop: 8
@@ -120,6 +157,11 @@ const Recordings: React.FC<Props> = ({ recordings, loading }) => {
                                         >
                                             No direct audio URL available
                                         </div>
+                                    )}
+                                    {shouldAutoPlay && autoplayMessage && (
+                                        <p className="mt-2 text-sm text-amber-700 dark:text-amber-300" role="status">
+                                            {autoplayMessage}
+                                        </p>
                                     )}
                                 </div>
                             );

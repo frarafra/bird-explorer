@@ -2,11 +2,14 @@
 
 import React, { useContext, useEffect, useState } from "react";
 import Recordings from "./Recordings";
+import BirdTreeButton from "./BirdTreeButton";
 import { BirdContext, Recording } from "../contexts/BirdContext";
 
 interface Props {
     birds: Record<string, string>;
     mapCenter?: { lat?: number; lng?: number } | null;
+    taxonomies: Record<string, string>;
+    taxonomiesReady: boolean;
 }
 
 interface RecordingGroup {
@@ -14,14 +17,15 @@ interface RecordingGroup {
     recordings: Recording[];
 }
 
-const RecordingList: React.FC<Props> = ({ birds, mapCenter }) => {
+const RecordingList: React.FC<Props> = ({ birds, mapCenter, taxonomies, taxonomiesReady }) => {
     const {
         recordings,
         setRecordings,
         selectedSpecies,
         setSelectedSpecies,
         pageRec,
-        setPageRec
+        setPageRec,
+        hotspotSubnationalCodes
     } = useContext(BirdContext);
 
     const PAGE_SIZE =
@@ -29,8 +33,18 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter }) => {
 
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [autoPlaySpecies, setAutoPlaySpecies] = useState<string | null>(null);
+    const [autoPlayRequest, setAutoPlayRequest] = useState(0);
+    const [playingSpecies, setPlayingSpecies] = useState<string | null>(null);
 
     const birdNames = Object.keys(birds || {});
+
+    useEffect(() => {
+        if (hotspotSubnationalCodes.length > 0) return;
+
+        setAutoPlaySpecies(null);
+        setPlayingSpecies(null);
+    }, [hotspotSubnationalCodes.length]);
 
     useEffect(() => {
         if (!birdNames.length) return;
@@ -101,8 +115,39 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter }) => {
         };
     }, [pageRec, birds, mapCenter]);
 
+    const fetchSpeciesRecordings = async (species: string): Promise<Recording[]> => {
+        const query = {
+            name: species,
+            code: birds[species],
+            lat: mapCenter?.lat,
+            lon: mapCenter?.lng
+        };
+
+        const proxyRes = await fetch("/api/xenoRecordings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify([query])
+        });
+
+        if (!proxyRes.ok) {
+            throw new Error(`HTTP ${proxyRes.status}`);
+        }
+
+        const jr = await proxyRes.json();
+        const results = jr.results || {};
+        const speciesRecordings = (results[species] || []).slice(0, 1);
+
+        setRecordings((prev) => ({
+            ...prev,
+            [species]: speciesRecordings
+        }));
+
+        return speciesRecordings;
+    };
+
     const onSelectSpecies = async (species: string) => {
         setSelectedSpecies(species);
+        setAutoPlaySpecies(null);
 
         if (species === "All Species") return;
         if (species in recordings) return;
@@ -111,36 +156,50 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter }) => {
         setError(null);
 
         try {
-            const query = {
-                name: species,
-                code: birds[species],
-                lat: mapCenter?.lat,
-                lon: mapCenter?.lng
-            };
-
-            const proxyRes = await fetch("/api/xenoRecordings", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify([query])
-            });
-
-            if (!proxyRes.ok) {
-                throw new Error(`HTTP ${proxyRes.status}`);
-            }
-
-            const jr = await proxyRes.json();
-            const results = jr.results || {};
-            const rs = results[species] || [];
-
-            setRecordings((prev) => ({
-                ...prev,
-                [species]: rs.slice(0, 1)
-            }));
+            await fetchSpeciesRecordings(species);
         } catch (err) {
             setError((err as Error).message || "Error fetching recordings");
         } finally {
             setLoading(false);
         }
+    };
+
+    const onSelectTreeBird = async (species: string, shouldPlay: boolean): Promise<boolean> => {
+        setSelectedSpecies(species);
+
+        if (!shouldPlay) {
+            setAutoPlaySpecies(null);
+            setPlayingSpecies(null);
+            return true;
+        }
+
+        setAutoPlaySpecies(species);
+        setAutoPlayRequest((request) => request + 1);
+
+        if (species in recordings) {
+            return (recordings[species] || []).length > 0;
+        }
+
+        setLoading(true);
+        setError(null);
+
+        try {
+            const speciesRecordings = await fetchSpeciesRecordings(species);
+            return speciesRecordings.length > 0;
+        } catch (err) {
+            const message = (err as Error).message || "Error fetching recordings";
+            setError(message);
+            throw new Error(message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const onPlaybackStateChange = (species: string, isPlaying: boolean) => {
+        setPlayingSpecies((currentSpecies) => {
+            if (isPlaying) return species;
+            return currentSpecies === species ? null : currentSpecies;
+        });
     };
 
     const names = [...birdNames].reverse();
@@ -183,6 +242,17 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter }) => {
                         </option>
                     ))}
                 </select>
+                {hotspotSubnationalCodes.length > 0 && (
+                    <span className="ml-2 inline-flex align-middle" style={{ marginBottom: 8 }}>
+                        <BirdTreeButton
+                            observedBirds={birds}
+                            taxonomies={taxonomies}
+                            taxonomiesReady={taxonomiesReady}
+                            playingSpecies={playingSpecies}
+                            onSelectBird={onSelectTreeBird}
+                        />
+                    </span>
+                )}
             </div>
 
             {error && <p style={{ color: "red" }}>{error}</p>}
@@ -191,6 +261,11 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter }) => {
                 <Recordings
                     recordings={visibleRecordings}
                     loading={loading}
+                    autoPlaySpecies={
+                        hotspotSubnationalCodes.length > 0 ? autoPlaySpecies : null
+                    }
+                    autoPlayRequest={autoPlayRequest}
+                    onPlaybackStateChange={onPlaybackStateChange}
                 />
             )}
 
