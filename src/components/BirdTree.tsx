@@ -331,7 +331,7 @@ const BirdTree: React.FC<BirdTreeProps> = ({
 
         const timeout = window.setTimeout(() => {
             advanceAutoplayRef.current();
-        }, 7000);
+        }, 10000);
 
         return () => window.clearTimeout(timeout);
     }, [autoplayIndex, autoplayOrder, isAutoplaying, playingSpecies, treeBirdNames]);
