@@ -211,6 +211,13 @@ const BirdTree: React.FC<BirdTreeProps> = ({
     const visibleSelectedBirds = treeBirdNames.filter((name) =>
         selectedBirdNames.includes(name)
     );
+    const singingBirdName =
+        isAutoplaying && playingSpecies && treeBirdNames.includes(playingSpecies)
+            ? playingSpecies
+            : null;
+    const displayedBirdNames = singingBirdName
+        ? [singingBirdName, ...treeBirdNames.filter((name) => name !== singingBirdName)]
+        : treeBirdNames;
 
     const clearAutoplay = useCallback(() => {
         autoplayAttemptRef.current += 1;
@@ -565,7 +572,7 @@ const BirdTree: React.FC<BirdTreeProps> = ({
                             )}
                             {treeBirdNames.length > 0 && (
                                 <ul className="mt-3 flex flex-wrap justify-center gap-2">
-                                    {treeBirdNames.map((name, index) => (
+                                    {displayedBirdNames.map((name) => (
                                         <li key={name}>
                                             <button
                                                 type="button"
@@ -582,7 +589,7 @@ const BirdTree: React.FC<BirdTreeProps> = ({
                                             >
                                                 <span
                                                     aria-hidden="true"
-                                                    className={`mr-1.5 inline-block h-2 w-2 rounded-full ${BIRD_COLOR_CLASSES[index % BIRD_COLOR_CLASSES.length]}`}
+                                                    className={`mr-1.5 inline-block h-2 w-2 rounded-full ${BIRD_COLOR_CLASSES[treeBirdNames.indexOf(name) % BIRD_COLOR_CLASSES.length]}`}
                                                 />
                                                 {name}
                                             </button>
