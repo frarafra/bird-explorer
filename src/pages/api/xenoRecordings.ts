@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getRedisClient } from '../../client/redis';
 
 const redis = getRedisClient();
-const RECORDINGS_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60;
+const RECORDINGS_CACHE_TTL_SECONDS = 600;
 
 type Recording = { q?: string; type?: string; length?: string; also?: unknown[] };
 
@@ -60,6 +60,7 @@ const fetchXenoRecordings = async (
         if (redis) {
             const cached = await redis.get(cacheKey);
             if (cached) {
+                console.log(`fetchXenoRecordings: cache hit for "${name}"`);
                 return JSON.parse(cached);
             }
         }
