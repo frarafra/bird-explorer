@@ -60,7 +60,6 @@ const fetchXenoRecordings = async (
         if (redis) {
             const cached = await redis.get(cacheKey);
             if (cached) {
-                console.log(`fetchXenoRecordings: cache hit for "${name}"`);
                 return JSON.parse(cached);
             }
         }
