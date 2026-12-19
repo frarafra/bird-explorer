@@ -2,25 +2,47 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getRedisClient } from '../../client/redis';
 
 const redis = getRedisClient();
+const RECORDINGS_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60;
 
-type Recording = { q?: string; type?: string };
+type Recording = { q?: string; type?: string; length?: string; also?: unknown[] };
 
 const isHighQualityCall = <T extends Recording>(rec: T | null | undefined): rec is T & { q: 'A'; type: 'call' } => {
     return !!rec && rec.q === 'A' && rec.type === 'call';
 };
+
+const getDurationSeconds = (length?: string) => {
+    const match = length?.match(/^(\d+):(\d{1,2})$/);
+    if (!match) return undefined;
+
+    const minutes = Number(match[1]);
+    const seconds = Number(match[2]);
+    if (seconds >= 60) return undefined;
+    return minutes * 60 + seconds;
+};
+
+const isPreferredRecording = (recording: Recording) =>
+    (getDurationSeconds(recording.length) ?? 0) > 5 && recording.also?.length === 0;
+
+const prioritizeRecordings = (recordings: Recording[]) => [
+    ...recordings.filter(isPreferredRecording),
+    ...recordings.filter((recording) => !isPreferredRecording(recording)),
+];
 
 const filterHighQualitySongs = (recs: Recording[]) => {
     const songsA: Recording[] = [];
     const songsB: Recording[] = [];
     for (const r of recs) {
         if (r && r.type === 'song' && r.q === 'A') {
-            songsA.push(r);
+            const duration = getDurationSeconds(r.length);
+            if (duration === undefined || duration >= 5) {
+                songsA.push(r);
+            }
         } else if (r && r.type === 'song' && r.q === 'B') {
             songsB.push(r);
         }
     }
-    if (songsA.length > 0) return songsA;
-    if (songsB.length > 0) return songsB;
+    if (songsA.length > 0) return prioritizeRecordings(songsA);
+    if (songsB.length > 0) return prioritizeRecordings(songsB);
     return [];
 };
 
@@ -46,7 +68,6 @@ const fetchXenoRecordings = async (
 
         const makeRequest = async (query: string) => {
             const url = `https://xeno-canto.org/api/3/recordings?query=${query}&page=${page}${key ? `&key=${encodeURIComponent(key)}` : ''}`;
-            console.debug(`fetchXenoRecordings: requesting URL: ${url}`);
             const res = await fetch(url, { headers: uaHeaders });
             if (!res.ok) {
                 throw new Error(`xeno returned ${res.status}`);
@@ -60,7 +81,7 @@ const fetchXenoRecordings = async (
 
         const preferred = filterHighQualitySongs(recs);
         if (preferred.length > 0) {
-            if (redis) await redis.set(cacheKey, JSON.stringify(preferred), 'EX', 600);
+            if (redis) await redis.set(cacheKey, JSON.stringify(preferred), 'EX', RECORDINGS_CACHE_TTL_SECONDS);
             return preferred;
         }
 
@@ -68,41 +89,48 @@ const fetchXenoRecordings = async (
         recs = await makeRequest(altQuery);
         const preferredAlt = filterHighQualitySongs(recs);
         if (preferredAlt.length > 0) {
-            if (redis) await redis.set(cacheKey, JSON.stringify(preferredAlt), 'EX', 600);
+            if (redis) await redis.set(cacheKey, JSON.stringify(preferredAlt), 'EX', RECORDINGS_CACHE_TTL_SECONDS);
             return preferredAlt;
         }
 
         try {
             const EBIRD_TAXONOMY_API_URL = 'https://api.ebird.org/v2/ref/taxonomy/ebird?fmt=json&version=2019&species=';
-            const response = await fetch(`${EBIRD_TAXONOMY_API_URL}${code}`);
+            let sci = redis ? await redis.get(code) : null;
+            if (!sci) {
+                const response = await fetch(`${EBIRD_TAXONOMY_API_URL}${code}`);
+                console.log(`fetchXenoRecordings: taxonomy lookup for code "${code}" returned ${response.status}`);
                 if (response.ok) {
-                const birdTaxon = await response.json();
-                let sci = birdTaxon?.[0]?.sciName;
-                if (sci) {
-                    const parts = sci.trim().split(/\s+/);
-                    if (parts.length === 3) {
-                        sci = parts.slice(0, 2).join(' ');
-                    }
-                    const speciesQuery = encodeURIComponent(`sp:"${sci}"`);
-                    recs = await makeRequest(speciesQuery);
-                    const preferredSpecies = filterHighQualitySongs(recs);
-                    if (preferredSpecies.length > 0) {
-                        if (redis) await redis.set(cacheKey, JSON.stringify(preferredSpecies), 'EX', 600);
-                        return preferredSpecies;
-                    }
+                    const birdTaxon = await response.json();
+                    sci = birdTaxon?.[0]?.sciName;
+                }
+            }
 
-                    const filteredSpeciesCalls = recs.filter(isHighQualityCall);
-                    if (filteredSpeciesCalls.length > 0) {
-                        if (redis) await redis.set(cacheKey, JSON.stringify(filteredSpeciesCalls), 'EX', 600);
-                        return filteredSpeciesCalls;
-                    }
+            if (sci) {
+                const parts = sci.trim().split(/\s+/);
+                if (parts.length === 3) {
+                    sci = parts.slice(0, 2).join(' ');
+                }
+                if (redis) await redis.set(code, sci, 'EX', RECORDINGS_CACHE_TTL_SECONDS);
+
+                const speciesQuery = encodeURIComponent(`sp:"${sci}"`);
+                recs = await makeRequest(speciesQuery);
+                const preferredSpecies = filterHighQualitySongs(recs);
+                if (preferredSpecies.length > 0) {
+                    if (redis) await redis.set(cacheKey, JSON.stringify(preferredSpecies), 'EX', RECORDINGS_CACHE_TTL_SECONDS);
+                    return preferredSpecies;
+                }
+
+                const filteredSpeciesCalls = recs.filter(isHighQualityCall);
+                if (filteredSpeciesCalls.length > 0) {
+                    if (redis) await redis.set(cacheKey, JSON.stringify(filteredSpeciesCalls), 'EX', RECORDINGS_CACHE_TTL_SECONDS);
+                    return filteredSpeciesCalls;
                 }
             }
         } catch (e) {
             console.warn('fetchXenoRecordings: taxonomy lookup failed', e);
         }
 
-        if (redis) await redis.set(cacheKey, JSON.stringify([]), 'EX', 600);
+        if (redis) await redis.set(cacheKey, JSON.stringify([]), 'EX', RECORDINGS_CACHE_TTL_SECONDS);
         return [];
     } catch (e) {
         console.warn(`fetchXenoRecordings: request failed for query "${name}"`, e);
