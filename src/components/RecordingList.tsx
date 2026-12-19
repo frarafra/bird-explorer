@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import Recordings from "./Recordings";
 import BirdTree from "./BirdTree";
 import { BirdContext, Recording } from "../contexts/BirdContext";
@@ -36,8 +36,13 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter, taxonomies, taxonomi
     const [autoPlaySpecies, setAutoPlaySpecies] = useState<string | null>(null);
     const [autoPlayRequest, setAutoPlayRequest] = useState(0);
     const [playingSpecies, setPlayingSpecies] = useState<string | null>(null);
+    const selectedSpeciesRef = useRef(selectedSpecies);
 
     const birdNames = Object.keys(birds || {});
+
+    useEffect(() => {
+        selectedSpeciesRef.current = selectedSpecies;
+    }, [selectedSpecies]);
 
     useEffect(() => {
         if (hotspotSubnationalCodes.length > 0) return;
@@ -56,8 +61,17 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter, taxonomies, taxonomi
             const start = pageRec * PAGE_SIZE;
 
             const pageNames = names.slice(start, start + PAGE_SIZE);
+            const currentSelectedSpecies = selectedSpeciesRef.current;
+            const namesToLoad = [
+                ...new Set([
+                    ...pageNames,
+                    ...(currentSelectedSpecies !== "All Species"
+                        ? [currentSelectedSpecies]
+                        : [])
+                ])
+            ];
 
-            const namesToFetch = pageNames.filter(
+            const namesToFetch = namesToLoad.filter(
                 (name) => !(name in recordings)
             );
 
@@ -113,7 +127,7 @@ const RecordingList: React.FC<Props> = ({ birds, mapCenter, taxonomies, taxonomi
         return () => {
             cancelled = true;
         };
-    }, [pageRec, birds, mapCenter]);
+    }, [pageRec, birds, mapCenter?.lat, mapCenter?.lng]);
 
     const fetchSpeciesRecordings = async (species: string): Promise<Recording[]> => {
         const query = {
